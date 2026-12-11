@@ -1,0 +1,60 @@
+name: Build
+
+# Every push and pull request builds the app.
+# Pushing a tag like v1.2.3 also publishes the .dmg as a GitHub release.
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    name: macOS (.dmg, Apple Silicon)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build package
+        run: |
+          version=0.0.0
+          [[ $GITHUB_REF == refs/tags/v* ]] && version=${GITHUB_REF_NAME#v}
+          plutil -replace CFBundleShortVersionString -string "$version" macos/Info.plist
+          make
+          lipo build/Screeen.app/Contents/MacOS/screeen -verify_arch arm64
+          codesign --verify --strict build/Screeen.app
+          mkdir build/dmg
+          cp -R build/Screeen.app build/dmg/
+          ln -s /Applications build/dmg/Applications
+          hdiutil create -volname Screeen -srcfolder build/dmg -format UDZO "build/Screeen_${version}_arm64.dmg"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: build/*.dmg
+          if-no-files-found: error
+
+  release:
+    name: Publish release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - run: cd dist && sha256sum * > SHA256SUMS.txt
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true
+          body: |
+            ## Install
+
+            Open the `.dmg` and drag Screeen to Applications. Requires macOS 14 or later on Apple Silicon.
+            The app is not notarized, so see [Apple's instructions](https://support.apple.com/en-us/102445) if macOS blocks it.
