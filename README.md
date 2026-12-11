@@ -19,6 +19,10 @@
 
 Need to share a screenshot without showing an email address, a token or someone's name? Press **⇧⌘2**, drag over the area, pixelate the private bits and press **Return**. The image is on your clipboard, ready to paste.
 
+<p align="center">
+  <img src="assets/screenshot-pixelate.png" width="760" alt="Screeen with an area selected, an email address and an API key pixelated, and the toolbar below the selection">
+</p>
+
 ## Why Screeen
 
 - **Tiny.** About 90 KB. It uses about 12 MB of memory while it waits in the menu bar, and frees the screenshot as soon as you're done.
@@ -36,6 +40,17 @@ Need to share a screenshot without showing an email address, a token or someone'
 - **Global shortcut** ⇧⌘2, from any app.
 - **Open at Login**, one click in the menu.
 - Retina screenshots stay sharp and paste at their on-screen size.
+
+<table>
+  <tr>
+    <td width="50%"><img src="assets/screenshot-draw.png" alt="Drawing a red circle, with the colour and thickness options shown in the toolbar"></td>
+    <td width="50%"><img src="assets/screenshot-result.png" alt="The finished screenshot, as copied to the clipboard"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Draw to point things out</sub></td>
+    <td align="center"><sub>The result, copied to your clipboard</sub></td>
+  </tr>
+</table>
 
 ## Install
 
@@ -70,7 +85,7 @@ make            # builds build/Screeen.app
 make install    # copies it to /Applications
 ```
 
-Needs the Xcode Command Line Tools (`xcode-select --install`). The whole app is one file, [`macos/main.m`](macos/main.m). `scripts/make-icons.sh` regenerates the icon from [`assets/screeen.svg`](assets/screeen.svg).
+Needs the Xcode Command Line Tools (`xcode-select --install`). The whole app is one file, [`macos/main.m`](macos/main.m). `scripts/make-icons.sh` regenerates the icon from [`assets/screeen.svg`](assets/screeen.svg), and `scripts/make-screenshots.sh` regenerates the screenshots above by running the app's code over a made-up desktop.
 
 To publish a release, push a tag like `v1.0.0`. GitHub Actions builds the `.dmg` and attaches it to the release.
 

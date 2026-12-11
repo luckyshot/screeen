@@ -170,7 +170,7 @@ typedef NS_ENUM(NSInteger, Action) { ActPixelate, ActPen, ActColor, ActWidth, Ac
     self.hidden = YES;
 
     _tools = @[[self symbol:@"checkerboard.rectangle" tip:@"Pixelate (P)" kind:ActPixelate],
-               [self symbol:@"pencil.tip" tip:@"Draw (D)" kind:ActPen]];
+               [self symbol:@"pencil" tip:@"Draw (D)" kind:ActPen]];
     NSMutableArray *colors = [NSMutableArray array], *widths = [NSMutableArray array];
     for (NSUInteger i = 0; i < PenColors().count; i++)
         [colors addObject:[self dot:PenColors()[i] size:14 kind:ActColor tag:i]];
