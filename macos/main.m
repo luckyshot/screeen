@@ -934,6 +934,7 @@ static OSStatus HotKeyPressed(EventHandlerCallRef next, EventRef event, void *ap
         NSMenuItem *login = [m addItemWithTitle:@"Open at Login" action:@selector(toggleLogin) keyEquivalent:@""];
         login.target = self;
         login.state = SMAppService.mainAppService.status == SMAppServiceStatusEnabled;
+        [m addItemWithTitle:@"Check for Updates…" action:@selector(checkForUpdates) keyEquivalent:@""].target = self;
         [m addItem:NSMenuItem.separatorItem];
         [m addItemWithTitle:@"Quit Screeen" action:@selector(terminate:) keyEquivalent:@"q"];
         _item.menu = m;               // a menu set on the item opens on the next click...
@@ -950,6 +951,42 @@ static OSStatus HotKeyPressed(EventHandlerCallRef next, EventRef event, void *ap
     NSError *err;
     BOOL ok = s.status == SMAppServiceStatusEnabled ? [s unregisterAndReturnError:&err] : [s registerAndReturnError:&err];
     if (!ok) [self alert:@"Couldn't change Open at Login" info:err.localizedDescription];
+}
+
+// Only when asked: Screeen makes no other network requests.
+- (void)checkForUpdates {
+    NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:
+        [NSURL URLWithString:@"https://api.github.com/repos/luckyshot/screeen/releases/latest"]];
+    [req setValue:@"application/vnd.github+json" forHTTPHeaderField:@"Accept"];
+    req.timeoutInterval = 15;
+    [[NSURLSession.sharedSession dataTaskWithRequest:req completionHandler:^(NSData *data, NSURLResponse *res, NSError *err) {
+        id json = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL] : nil;
+        id tag = [json isKindOfClass:NSDictionary.class] ? json[@"tag_name"] : nil;
+        NSString *latest = [tag isKindOfClass:NSString.class] && [tag hasPrefix:@"v"] ? [tag substringFromIndex:1] : nil;
+        dispatch_async(dispatch_get_main_queue(), ^{ [self showUpdate:latest error:err]; });
+    }] resume];
+}
+
+- (void)showUpdate:(NSString *)latest error:(NSError *)err {
+    NSString *current = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: @"0";
+    if (!latest) {
+        [self alert:@"Couldn't check for updates"
+               info:err.localizedDescription ?: @"GitHub didn't return the latest release. Try again later."];
+        return;
+    }
+    if ([latest compare:current options:NSNumericSearch] != NSOrderedDescending) {
+        [self alert:@"Screeen is up to date" info:[NSString stringWithFormat:@"You have version %@, the latest.", current]];
+        return;
+    }
+    NSAlert *a = [NSAlert new];
+    a.messageText = [NSString stringWithFormat:@"Screeen %@ is available", latest];
+    a.informativeText = [NSString stringWithFormat:@"You have version %@. Download the new version from GitHub, "
+                                                    "then quit Screeen and replace it in Applications.", current];
+    [a addButtonWithTitle:@"Download"];
+    [a addButtonWithTitle:@"Later"];
+    [NSApp activate];
+    if ([a runModal] == NSAlertFirstButtonReturn)
+        [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:@"https://github.com/luckyshot/screeen/releases/latest"]];
 }
 
 - (void)alert:(NSString *)title info:(NSString *)info {

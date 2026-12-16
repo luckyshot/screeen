@@ -27,7 +27,7 @@ Need to share a screenshot without showing an email address, a token or someone'
 
 - **Tiny.** About 90 KB. It uses about 12 MB of memory while it waits in the menu bar, and frees the screenshot as soon as you're done.
 - **Instant.** Written in Objective-C against AppKit and ScreenCaptureKit. No Electron, no web view, no runtime, no dependencies.
-- **Private.** No accounts, no telemetry, no network access. Your screenshots never leave your Mac.
+- **Private.** No accounts, no telemetry, and no network access unless you choose Check for Updates. Your screenshots never leave your Mac.
 - **Pixelates, doesn't blur.** Blurred text can sometimes be recovered. Pixelation averages it away.
 
 ## Features
@@ -52,6 +52,11 @@ Need to share a screenshot without showing an email address, a token or someone'
     <td align="center"><sub>The result, copied to your clipboard</sub></td>
   </tr>
 </table>
+
+<p align="center">
+  <img src="assets/screenshot-scroll.png" width="560" alt="A long web page stitched together by scroll capture, open in the editor with the toolbar beside it">
+  <br><sub>Scroll capture stitches a whole page into one image, ready to pixelate and share</sub>
+</p>
 
 ## Install
 
@@ -80,7 +85,7 @@ Click the menu bar icon or press **⇧⌘2**. The screen freezes and dims. Drag 
 | | Pick a different area | Drag outside the selection |
 | | Cancel | Esc |
 
-Right-click the menu bar icon for **Open at Login** and **Quit**.
+Right-click the menu bar icon for **Open at Login**, **Check for Updates…** and **Quit**.
 
 ## Build from source
 
