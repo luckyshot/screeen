@@ -1,5 +1,6 @@
 // Screeen: a tiny menu bar screenshot tool for macOS.
 // Click the menu bar icon (or press ⇧⌘2), drag an area, then pixelate, draw, copy or save.
+// Scroll capture (S) scrolls the area and stitches it into one long image.
 
 #import <Cocoa/Cocoa.h>
 #import <Carbon/Carbon.h>
@@ -146,10 +147,11 @@ typedef NS_ENUM(NSInteger, Tool) { ToolPixelate, ToolPen };
 @protocol ToolbarDelegate
 @property(readonly) Tool tool;
 @property(readonly) NSInteger color, width;
+@property(readonly) BOOL canScroll;
 - (void)toolbarPicked:(NSButton *)button;
 @end
 
-typedef NS_ENUM(NSInteger, Action) { ActPixelate, ActPen, ActColor, ActWidth, ActCopy, ActSave };
+typedef NS_ENUM(NSInteger, Action) { ActPixelate, ActPen, ActColor, ActWidth, ActCopy, ActSave, ActScroll };
 
 @interface Toolbar : NSVisualEffectView
 @property(weak) id<ToolbarDelegate> delegate;
@@ -157,7 +159,7 @@ typedef NS_ENUM(NSInteger, Action) { ActPixelate, ActPen, ActColor, ActWidth, Ac
 @end
 
 @implementation Toolbar {
-    NSArray<NSButton *> *_tools, *_colors, *_widths, *_actions;
+    NSArray<NSButton *> *_tools, *_colors, *_widths, *_scroll, *_actions;
 }
 
 - (instancetype)init {
@@ -178,6 +180,7 @@ typedef NS_ENUM(NSInteger, Action) { ActPixelate, ActPen, ActColor, ActWidth, Ac
         [widths addObject:[self dot:NSColor.whiteColor size:kWidths[i] + 4 kind:ActWidth tag:i]];
     _colors = colors;
     _widths = widths;
+    _scroll = @[[self symbol:@"arrow.down.doc" tip:@"Scroll capture (S)" kind:ActScroll]];
     _actions = @[[self symbol:@"doc.on.doc" tip:@"Copy to clipboard (⌘C or Return)" kind:ActCopy],
                  [self symbol:@"square.and.arrow.down" tip:@"Save as PNG (⌘S)" kind:ActSave]];
     return self;
@@ -223,8 +226,8 @@ typedef NS_ENUM(NSInteger, Action) { ActPixelate, ActPen, ActColor, ActWidth, Ac
 - (void)refresh {
     BOOL pen = _delegate.tool == ToolPen;
     CGFloat x = 5;
-    for (NSArray<NSButton *> *group in @[_tools, _colors, _widths, _actions]) {
-        BOOL show = pen || (group != _colors && group != _widths);
+    for (NSArray<NSButton *> *group in @[_tools, _colors, _widths, _scroll, _actions]) {
+        BOOL show = group == _scroll ? _delegate.canScroll : pen || (group != _colors && group != _widths);
         for (NSButton *b in group) {
             b.hidden = !show;
             if (!show) continue;
@@ -252,6 +255,7 @@ typedef NS_ENUM(NSInteger, Action) { ActPixelate, ActPen, ActColor, ActWidth, Ac
 @class Overlay;
 @protocol OverlayDelegate
 - (void)overlayDidClose:(Overlay *)overlay;
+- (void)overlay:(Overlay *)overlay scrollCapture:(NSRect)area screen:(NSScreen *)screen;
 @end
 
 @interface OverlayWindow : NSWindow
@@ -270,7 +274,10 @@ typedef NS_ENUM(NSInteger, Action) { ActPixelate, ActPen, ActColor, ActWidth, Ac
 @implementation Overlay {
     OverlayWindow *_win;
     Canvas *_canvas;
-    CGFloat _scale;           // image pixels per point
+    NSScreen *_screen;
+    NSRect _imageRect;        // where the image is shown, in view points
+    BOOL _result;             // showing a scroll capture: the selection is the whole image
+    CGFloat _scale;           // image pixels per view point
     CALayer *_imageLayer;
     Toolbar *_bar;
     NSRect _sel;              // selection, in view points
@@ -280,15 +287,30 @@ typedef NS_ENUM(NSInteger, Action) { ActPixelate, ActPen, ActColor, ActWidth, Ac
     CGMutablePathRef _stroke; // pen stroke in progress, view points
 }
 
-- (instancetype)initWithImage:(CGImageRef)img screen:(NSScreen *)screen {
+- (instancetype)initWithImage:(CGImageRef)img screen:(NSScreen *)screen result:(BOOL)result {
     NSRect f = screen.frame;
     self = [super initWithFrame:NSMakeRect(0, 0, f.size.width, f.size.height)];
     _canvas = [[Canvas alloc] initWithImage:img];
-    _scale = CGImageGetWidth(img) / f.size.width;
+    _screen = screen;
+    _result = result;
+    CGFloat w = CGImageGetWidth(img), h = CGImageGetHeight(img);
+    if (result) {
+        // Shrink the long image to fit, leaving room for the toolbar on its right.
+        NSRect room = NSInsetRect(self.bounds, 70, 24);
+        _scale = MAX(screen.backingScaleFactor, MAX(w / room.size.width, h / room.size.height));
+        NSSize sz = NSMakeSize(w / _scale, h / _scale);
+        _imageRect = NSMakeRect(round(NSMidX(room) - sz.width / 2), round(NSMidY(room) - sz.height / 2), sz.width, sz.height);
+    } else {
+        _scale = w / f.size.width;
+        _imageRect = self.bounds;
+    }
 
     self.wantsLayer = YES;
+    if (result) self.layer.backgroundColor = [NSColor colorWithWhite:0.12 alpha:1].CGColor;
     _imageLayer = [CALayer layer];
-    _imageLayer.frame = self.bounds;
+    _imageLayer.frame = _imageRect;
+    _imageLayer.magnificationFilter = kCAFilterTrilinear;
+    _imageLayer.minificationFilter = kCAFilterTrilinear;
     _imageLayer.zPosition = -1;
     [self.layer addSublayer:_imageLayer];
     [self showCanvas];
@@ -308,6 +330,7 @@ typedef NS_ENUM(NSInteger, Action) { ActPixelate, ActPen, ActColor, ActWidth, Ac
     _win.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary;
     _win.contentView = self;
     [_win setFrame:f display:NO];  // initWithContentRect may move it below the menu bar
+    if (result) [self select:_imageRect];
     return self;
 }
 
@@ -339,8 +362,11 @@ typedef NS_ENUM(NSInteger, Action) { ActPixelate, ActPen, ActColor, ActWidth, Ac
 }
 
 - (CGRect)pixels:(NSRect)r {
-    return CGRectIntegral(CGRectMake(r.origin.x * _scale, r.origin.y * _scale, r.size.width * _scale, r.size.height * _scale));
+    CGFloat x = r.origin.x - _imageRect.origin.x, y = r.origin.y - _imageRect.origin.y;
+    return CGRectIntegral(CGRectMake(x * _scale, y * _scale, r.size.width * _scale, r.size.height * _scale));
 }
+
+- (BOOL)canScroll { return !_result; }
 
 - (NSRect)dragRect {
     NSRect r = NSMakeRect(MIN(_start.x, _cur.x), MIN(_start.y, _cur.y), fabs(_cur.x - _start.x), fabs(_cur.y - _start.y));
@@ -439,6 +465,8 @@ typedef NS_ENUM(NSInteger, Action) { ActPixelate, ActPen, ActColor, ActWidth, Ac
             CGPathMoveToPoint(_stroke, NULL, _start.x, _start.y);
             CGPathAddLineToPoint(_stroke, NULL, _start.x, _start.y);  // a click leaves a dot
         }
+    } else if (_result) {
+        return;  // a scroll capture keeps its selection
     } else {
         _drag = DragSelect;
         _bar.hidden = YES;
@@ -469,15 +497,16 @@ typedef NS_ENUM(NSInteger, Action) { ActPixelate, ActPen, ActColor, ActWidth, Ac
         if (_tool == ToolPixelate) {
             NSRect r = [self dragRect];
             e.rect = [self pixels:r];
-            e.width = round(kBlock * _scale);
+            e.width = round(kBlock * _screen.backingScaleFactor);
             if (r.size.width >= 2 && r.size.height >= 2) [_canvas add:e];
         } else {
             CGPathAddLineToPoint(_stroke, NULL, _cur.x, _cur.y);
-            CGAffineTransform t = CGAffineTransformMakeScale(_scale, _scale);
+            CGAffineTransform t = CGAffineTransformMake(_scale, 0, 0, _scale,
+                                                        -_imageRect.origin.x * _scale, -_imageRect.origin.y * _scale);
             e.path = CGPathCreateCopyByTransformingPath(_stroke, &t);
             e.rect = [self pixels:_sel];
             e.color = PenColors()[_color];
-            e.width = kWidths[_width] * _scale;
+            e.width = kWidths[_width] * _screen.backingScaleFactor;
             [_canvas add:e];
             CGPathRelease(_stroke);
             _stroke = NULL;
@@ -506,13 +535,22 @@ typedef NS_ENUM(NSInteger, Action) { ActPixelate, ActPen, ActColor, ActWidth, Ac
     if (ev.keyCode == kVK_Escape) [self close];
     else if (_drag != DragNone) return;
     else if (cmd && [k isEqualToString:@"z"]) { [_canvas undo]; [self showCanvas]; }
-    else if (cmd && [k isEqualToString:@"a"]) [self select:self.bounds];
+    else if (cmd && [k isEqualToString:@"a"]) [self select:_imageRect];
     else if (!_hasSel) return;
     else if (cmd && [k isEqualToString:@"c"]) [self copyImage];
     else if (cmd && [k isEqualToString:@"s"]) [self saveImage];
     else if (plain && (ev.keyCode == kVK_Return || ev.keyCode == kVK_ANSI_KeypadEnter)) [self copyImage];
     else if (plain && [k isEqualToString:@"p"]) self.tool = ToolPixelate;
     else if (plain && [k isEqualToString:@"d"]) self.tool = ToolPen;
+    else if (plain && [k isEqualToString:@"s"] && !_result) [self scrollCapture];
+}
+
+- (void)scrollCapture {
+    NSRect area = NSIntegralRect(_sel);
+    NSScreen *screen = _screen;
+    id<OverlayDelegate> d = _delegate;
+    [self close];
+    [d overlay:self scrollCapture:area screen:screen];
 }
 
 #pragma mark Toolbar
@@ -530,6 +568,7 @@ typedef NS_ENUM(NSInteger, Action) { ActPixelate, ActPen, ActColor, ActWidth, Ac
         case ActWidth:    _width = b.tag; self.tool = ToolPen; break;
         case ActCopy:     [self copyImage]; break;
         case ActSave:     [self saveImage]; break;
+        case ActScroll:   [self scrollCapture]; break;
     }
 }
 
@@ -539,6 +578,7 @@ typedef NS_ENUM(NSInteger, Action) { ActPixelate, ActPen, ActColor, ActWidth, Ac
     NSSize sz = _bar.frame.size;
     NSRect B = self.bounds;
     NSPoint o = NSMakePoint(NSMaxX(_sel) - sz.width, NSMinY(_sel) - sz.height - 8);
+    if (_result && o.y < NSMinY(B) + 4) o = NSMakePoint(NSMaxX(_sel) + 8, NSMinY(_sel));  // no room below a tall image
     if (o.y < NSMinY(B) + 4) o.y = NSMaxY(_sel) + 8;
     if (o.y + sz.height > NSMaxY(B) - 4) o.y = NSMinY(_sel) + 8;
     o.x = MAX(NSMinX(B) + 4, MIN(o.x, NSMaxX(B) - sz.width - 4));
@@ -548,7 +588,11 @@ typedef NS_ENUM(NSInteger, Action) { ActPixelate, ActPen, ActColor, ActWidth, Ac
 
 #pragma mark Output
 
-- (NSData *)png { return [_canvas pngOf:[self pixels:_sel] size:_sel.size]; }
+- (NSData *)png {
+    CGRect px = [self pixels:_sel];
+    CGFloat k = _screen.backingScaleFactor;
+    return [_canvas pngOf:px size:NSMakeSize(px.size.width / k, px.size.height / k)];
+}
 
 - (void)copyImage {
     NSPasteboard *pb = NSPasteboard.generalPasteboard;
@@ -579,6 +623,274 @@ typedef NS_ENUM(NSInteger, Action) { ActPixelate, ActPen, ActColor, ActWidth, Ac
 
 @end
 
+#pragma mark - Scroll capture
+
+static const size_t kMaxHeight = 30000;  // pixels; a longer capture stops here
+
+static uint64_t RowHash(const uint8_t *p, size_t n) {
+    uint64_t h = 1469598103934665603ULL;
+    for (size_t i = 0; i < n; i++) h = (h ^ p[i]) * 1099511628211ULL;
+    return h;
+}
+
+// How many pixel rows the content moved up between two frames, comparing rows in [top, end)
+// that aren't one flat colour. -1 if no offset matches well enough.
+static long FindShift(const uint64_t *prev, const uint64_t *cur, const bool *flat, long top, long end, long expect) {
+    long best = -1;
+    double bestScore = 0;
+    for (long dy = 0; dy <= end - top - 8; dy++) {
+        long n = 0, hit = 0;
+        for (long r = top; r < end - dy; r++) {
+            if (flat[r]) continue;
+            n++;
+            hit += cur[r] == prev[r + dy];
+        }
+        if (n < 4 || hit < 4) continue;
+        double score = (double)hit / n;
+        // Repeating content can match at several offsets: prefer the one nearest the scroll we asked for.
+        if (score > bestScore + 0.02 || (score > bestScore - 0.02 && labs(dy - expect) < labs(best - expect))) {
+            best = dy;
+            bestScore = MAX(score, bestScore);
+        }
+    }
+    return bestScore >= 0.6 ? best : -1;
+}
+
+// Scrolls an area of the screen and stitches what passes through it into one long image.
+@interface ScrollCapture : NSObject
+@property(atomic) BOOL stopped;
+- (instancetype)initWithArea:(NSRect)area screen:(NSScreen *)screen done:(void (^)(CGImageRef img, NSString *error))done;
+- (void)start;
+@end
+
+@implementation ScrollCapture {
+    NSRect _area;              // view points, as picked on the overlay
+    NSScreen *_screen;
+    void (^_done)(CGImageRef, NSString *);
+    SCContentFilter *_filter;
+    SCStreamConfiguration *_cfg;
+    CGColorSpaceRef _cs;
+    size_t _W, _H;             // frame size, in pixels
+    CGPoint _center, _mouse;   // global, top-left origin
+    NSPanel *_panel;
+    NSTextField *_label;
+    id _keys;
+}
+
+- (instancetype)initWithArea:(NSRect)area screen:(NSScreen *)screen done:(void (^)(CGImageRef, NSString *))done {
+    self = [super init];
+    _area = area;
+    _screen = screen;
+    _done = done;
+    CGFloat k = screen.backingScaleFactor, top = NSScreen.screens.firstObject.frame.size.height;
+    _W = (size_t)round(area.size.width * k);
+    _H = (size_t)round(area.size.height * k);
+    NSPoint c = NSMakePoint(screen.frame.origin.x + NSMidX(area), screen.frame.origin.y + NSMidY(area));
+    _center = CGPointMake(c.x, top - c.y);
+    _mouse = CGPointMake(NSEvent.mouseLocation.x, top - NSEvent.mouseLocation.y);
+    return self;
+}
+
+- (void)dealloc { CGColorSpaceRelease(_cs); }
+
+- (void)start {
+    [self showPanel];
+    _keys = [NSEvent addGlobalMonitorForEventsMatchingMask:NSEventMaskKeyDown handler:^(NSEvent *e) {
+        if (e.keyCode == kVK_Escape) self.stopped = YES;
+    }];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ [self run]; });
+}
+
+- (void)stop:(id)sender { self.stopped = YES; }
+
+// A small "Stop" pill next to the area. It is left out of the capture.
+- (void)showPanel {
+    NSRect f = _screen.frame;
+    NSSize ps = NSMakeSize(250, 38);
+    NSPoint o = NSMakePoint(f.origin.x + NSMidX(_area) - ps.width / 2, f.origin.y + NSMinY(_area) - ps.height - 10);
+    if (o.y < NSMinY(f) + 4) o.y = f.origin.y + NSMaxY(_area) + 10;
+    if (o.y + ps.height > NSMaxY(f) - 4) o.y = f.origin.y + NSMinY(_area) + 10;
+    o.x = MAX(NSMinX(f) + 4, MIN(o.x, NSMaxX(f) - ps.width - 4));
+
+    _panel = [[NSPanel alloc] initWithContentRect:(NSRect){o, ps}
+                                        styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
+                                          backing:NSBackingStoreBuffered defer:NO];
+    _panel.level = NSScreenSaverWindowLevel;
+    _panel.releasedWhenClosed = NO;
+    _panel.hidesOnDeactivate = NO;
+    _panel.opaque = NO;
+    _panel.backgroundColor = NSColor.clearColor;
+    _panel.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary;
+
+    NSVisualEffectView *v = [[NSVisualEffectView alloc] initWithFrame:(NSRect){NSZeroPoint, ps}];
+    v.material = NSVisualEffectMaterialHUDWindow;
+    v.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+    v.state = NSVisualEffectStateActive;
+    v.wantsLayer = YES;
+    v.layer.cornerRadius = 9;
+    _label = [NSTextField labelWithString:@"Scroll capturing…"];
+    _label.font = [NSFont monospacedDigitSystemFontOfSize:12 weight:NSFontWeightMedium];
+    _label.textColor = NSColor.whiteColor;
+    _label.frame = NSMakeRect(12, 10, 150, 18);
+    NSButton *stop = [NSButton buttonWithTitle:@"Stop (Esc)" target:self action:@selector(stop:)];
+    stop.frame = NSMakeRect(ps.width - 96, 5, 90, 28);
+    [v addSubview:_label];
+    [v addSubview:stop];
+    _panel.contentView = v;
+    [_panel orderFrontRegardless];
+}
+
+// Called on a background queue from here on.
+
+- (NSString *)prepare {
+    dispatch_semaphore_t s = dispatch_semaphore_create(0);
+    __block SCShareableContent *content;
+    [SCShareableContent getShareableContentExcludingDesktopWindows:NO onScreenWindowsOnly:YES
+        completionHandler:^(SCShareableContent *c, NSError *e) { content = c; dispatch_semaphore_signal(s); }];
+    dispatch_semaphore_wait(s, DISPATCH_TIME_FOREVER);
+    CGDirectDisplayID displayID = [_screen.deviceDescription[@"NSScreenNumber"] unsignedIntValue];
+    SCDisplay *display = nil;
+    for (SCDisplay *d in content.displays) if (d.displayID == displayID) display = d;
+    if (!display) return @"Couldn't find the display to capture.";
+    NSMutableArray *me = [NSMutableArray array];  // leave our own Stop panel out
+    for (SCRunningApplication *a in content.applications) if (a.processID == getpid()) [me addObject:a];
+    _filter = [[SCContentFilter alloc] initWithDisplay:display excludingApplications:me exceptingWindows:@[]];
+    _cfg = [SCStreamConfiguration new];
+    _cfg.sourceRect = CGRectMake(_area.origin.x, _screen.frame.size.height - NSMaxY(_area), _area.size.width, _area.size.height);
+    _cfg.width = _W;
+    _cfg.height = _H;
+    _cfg.showsCursor = NO;
+    _cfg.captureResolution = SCCaptureResolutionBest;
+    return nil;
+}
+
+// One frame of the area as tightly packed BGRA rows, top row first.
+- (NSData *)grab {
+    dispatch_semaphore_t s = dispatch_semaphore_create(0);
+    __block CGImageRef img = NULL;
+    [SCScreenshotManager captureImageWithFilter:_filter configuration:_cfg completionHandler:^(CGImageRef i, NSError *e) {
+        img = CGImageRetain(i);
+        dispatch_semaphore_signal(s);
+    }];
+    dispatch_semaphore_wait(s, DISPATCH_TIME_FOREVER);
+    if (!img) return nil;
+    if (!_cs) {
+        CGColorSpaceRef cs = CGImageGetColorSpace(img);
+        _cs = cs && CGColorSpaceGetModel(cs) == kCGColorSpaceModelRGB ? CGColorSpaceRetain(cs)
+                                                                       : CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    }
+    NSMutableData *d = [NSMutableData dataWithLength:_W * _H * 4];
+    CGContextRef ctx = CGBitmapContextCreate(d.mutableBytes, _W, _H, 8, _W * 4, _cs, kBitmapInfo);
+    CGContextSetBlendMode(ctx, kCGBlendModeCopy);
+    CGContextDrawImage(ctx, CGRectMake(0, 0, _W, _H), img);
+    CGContextRelease(ctx);
+    CGImageRelease(img);
+    return d;
+}
+
+// Waits, then captures until two frames in a row match, so smooth scrolling has finished.
+- (NSData *)settledFrame:(useconds_t)wait {
+    usleep(wait);
+    NSData *a = [self grab];
+    for (int i = 0; a && i < 8; i++) {
+        usleep(80000);
+        NSData *b = [self grab];
+        if ([a isEqualToData:b]) return b;
+        a = b;
+    }
+    return a;
+}
+
+- (void)scroll:(int)points {
+    CGWarpMouseCursorPosition(_center);  // scrolling goes to whatever is under the pointer
+    for (int left = points; left > 0 && !self.stopped;) {
+        int d = MIN(left, 40);
+        left -= d;
+        CGEventRef e = CGEventCreateScrollWheelEvent(NULL, kCGScrollEventUnitPixel, 1, -d);
+        CGEventSetIntegerValueField(e, kCGScrollWheelEventIsContinuous, 1);
+        CGEventSetLocation(e, _center);
+        CGEventPost(kCGHIDEventTap, e);
+        CFRelease(e);
+        usleep(8000);
+    }
+}
+
+- (void)hashes:(NSData *)frame into:(uint64_t *)h flat:(bool *)flat {
+    const uint8_t *p = frame.bytes;
+    for (size_t r = 0; r < _H; r++) {
+        const uint8_t *row = p + r * _W * 4;
+        h[r] = RowHash(row, _W * 4);
+        if (!flat) continue;
+        const uint32_t *px = (const uint32_t *)row;
+        size_t x = 1;
+        while (x < _W && px[x] == px[0]) x++;
+        flat[r] = x == _W;
+    }
+}
+
+- (void)run {
+    NSString *err = [self prepare];
+    NSData *prev = err ? nil : [self settledFrame:100000];
+    if (!prev) return [self finish:nil error:err ?: @"Couldn't capture the screen."];
+
+    size_t bpr = _W * 4, H = _H;
+    NSMutableData *out = [NSMutableData dataWithData:prev];
+    size_t rows = H, frames = 1;
+    uint64_t *ph = malloc(H * sizeof *ph), *ch = malloc(H * sizeof *ch);
+    bool *flat = malloc(H);
+    [self hashes:prev into:ph flat:NULL];
+    int step = MAX(20, (int)(_area.size.height * 0.75));  // points; keeps a quarter of the area as overlap
+    long expect = lround(step * _screen.backingScaleFactor);
+
+    while (!self.stopped && rows < kMaxHeight) {
+        [self scroll:step];
+        NSData *cur = [self settledFrame:150000];
+        if (!cur) break;
+        [self hashes:cur into:ch flat:flat];
+
+        // Rows the same at the top and bottom of both frames are fixed headers and footers.
+        size_t top = 0, foot = 0;
+        while (top < H && ph[top] == ch[top]) top++;
+        if (top == H) break;  // nothing moved: the end of the page
+        while (foot < H - top && ph[H - 1 - foot] == ch[H - 1 - foot]) foot++;
+        long dy = FindShift(ph, ch, flat, (long)top, (long)(H - foot), expect);
+        if (dy <= 0) break;   // didn't move, or lost track of the content
+
+        // The result ends with the last frame's footer: swap it for the new rows plus this frame's footer.
+        out.length -= foot * bpr;
+        [out appendBytes:(const uint8_t *)cur.bytes + (H - foot - dy) * bpr length:(foot + dy) * bpr];
+        rows += dy;
+        frames++;
+        prev = cur;
+        uint64_t *t = ph; ph = ch; ch = t;
+        NSString *text = [NSString stringWithFormat:@"Captured %zu screens…", frames];
+        dispatch_async(dispatch_get_main_queue(), ^{ self->_label.stringValue = text; });
+    }
+    free(ph);
+    free(ch);
+    free(flat);
+
+    rows = MIN(rows, kMaxHeight);
+    CGDataProviderRef dp = CGDataProviderCreateWithCFData((__bridge CFDataRef)out);
+    CGImageRef img = CGImageCreate(_W, rows, 8, 32, bpr, _cs, kBitmapInfo, dp, NULL, false, kCGRenderingIntentDefault);
+    CGDataProviderRelease(dp);
+    [self finish:img error:nil];
+    CGImageRelease(img);
+}
+
+- (void)finish:(CGImageRef)img error:(NSString *)err {
+    CGImageRetain(img);
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [NSEvent removeMonitor:self->_keys];
+        [self->_panel orderOut:nil];
+        CGWarpMouseCursorPosition(self->_mouse);
+        self->_done(img, err);
+        CGImageRelease(img);
+    });
+}
+
+@end
+
 #pragma mark - App
 
 @interface App : NSObject <NSApplicationDelegate, OverlayDelegate>
@@ -593,6 +905,7 @@ static OSStatus HotKeyPressed(EventHandlerCallRef next, EventRef event, void *ap
 @implementation App {
     NSStatusItem *_item;
     Overlay *_overlay;
+    ScrollCapture *_scroller;
     BOOL _capturing;
 }
 
@@ -648,7 +961,7 @@ static OSStatus HotKeyPressed(EventHandlerCallRef next, EventRef event, void *ap
 }
 
 - (void)capture {
-    if (_overlay || _capturing) return;
+    if (_overlay || _capturing || _scroller) return;
     if (!CGPreflightScreenCaptureAccess()) {
         CGRequestScreenCaptureAccess();
         NSAlert *a = [NSAlert new];
@@ -691,7 +1004,7 @@ static OSStatus HotKeyPressed(EventHandlerCallRef next, EventRef event, void *ap
     dispatch_async(dispatch_get_main_queue(), ^{
         self->_capturing = NO;
         if (img) {
-            self->_overlay = [[Overlay alloc] initWithImage:img screen:screen];
+            self->_overlay = [[Overlay alloc] initWithImage:img screen:screen result:NO];
             self->_overlay.delegate = self;
             [self->_overlay show];
             CGImageRelease(img);
@@ -704,6 +1017,35 @@ static OSStatus HotKeyPressed(EventHandlerCallRef next, EventRef event, void *ap
 - (void)overlayDidClose:(Overlay *)overlay {
     _overlay = nil;
     [NSApp hide:nil];  // give focus back to the previous app
+}
+
+- (void)overlay:(Overlay *)overlay scrollCapture:(NSRect)area screen:(NSScreen *)screen {
+    // Sending scroll events needs Accessibility permission. Only scroll capture needs it, so ask here.
+    if (!AXIsProcessTrusted()) {
+        NSAlert *a = [NSAlert new];
+        a.messageText = @"Scroll capture needs Accessibility permission";
+        a.informativeText = @"Screeen uses it only to scroll the page for you while it captures. "
+                             "Turn on Screeen in System Settings › Privacy & Security › Accessibility, then try again.";
+        [a addButtonWithTitle:@"Open System Settings"];
+        [a addButtonWithTitle:@"Cancel"];
+        [NSApp activate];
+        if ([a runModal] == NSAlertFirstButtonReturn) {
+            AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)@{(__bridge NSString *)kAXTrustedCheckOptionPrompt: @NO});
+            [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:
+                @"x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"]];
+        }
+        [NSApp hide:nil];
+        return;
+    }
+    _scroller = [[ScrollCapture alloc] initWithArea:area screen:screen done:^(CGImageRef img, NSString *err) {
+        self->_scroller = nil;
+        if (!img) { [self alert:@"Couldn't take a scroll capture" info:err]; return; }
+        self->_overlay = [[Overlay alloc] initWithImage:img screen:screen result:YES];
+        self->_overlay.delegate = self;
+        [self->_overlay show];
+    }];
+    // Let the previous app take focus back before scrolling it.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 300 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{ [self->_scroller start]; });
 }
 
 @end

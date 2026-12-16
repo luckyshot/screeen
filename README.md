@@ -34,6 +34,7 @@ Need to share a screenshot without showing an email address, a token or someone'
 
 - **Select any area** of the screen with a crosshair. The size is shown as you drag.
 - **Pixelate** private details by dragging over them.
+- **Scroll capture** a long page: Screeen scrolls the area for you and stitches it into one tall image, keeping sticky headers and footers only once.
 - **Draw** freehand to point at things, in six colours and three thicknesses.
 - **Copy** to the clipboard or **save as PNG**, in your usual screenshot folder with macOS's usual file name.
 - **Undo** as many times as you like.
@@ -59,6 +60,8 @@ Need to share a screenshot without showing an email address, a token or someone'
 3. Open Screeen. A viewfinder icon appears in the menu bar.
 4. The first time, macOS asks for **Screen & System Audio Recording** permission. Turn Screeen on in System Settings › Privacy & Security, then quit and reopen Screeen.
 
+Scroll capture also needs **Accessibility** permission, to send scroll events. macOS asks for it the first time you use it.
+
 The app is not notarized. If macOS blocks it, follow [Apple's instructions for opening an app you trust](https://support.apple.com/en-us/102445).
 
 ## Use
@@ -69,6 +72,7 @@ Click the menu bar icon or press **⇧⌘2**. The screen freezes and dims. Drag 
 |---|---|---|
 | ▦ | Pixelate: drag inside the selection | P |
 | ✎ | Draw: pick a colour and thickness, then draw | D |
+| ⤋ | Scroll capture: scroll the area and stitch it into one long image. Esc or Stop ends it early | S |
 | ⧉ | Copy to clipboard and close | Return or ⌘C |
 | ⤓ | Save as PNG and close | ⌘S |
 | | Undo | ⌘Z |
