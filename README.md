@@ -12,7 +12,7 @@
   <a href="https://github.com/luckyshot/screeen/releases/latest"><img src="https://img.shields.io/github/v/release/luckyshot/screeen?label=download" alt="Download"></a>
   <a href="https://github.com/luckyshot/screeen/actions/workflows/build.yml"><img src="https://github.com/luckyshot/screeen/actions/workflows/build.yml/badge.svg" alt="Build"></a>
   <img src="https://img.shields.io/badge/macOS-14%2B%20·%20Apple%20Silicon-blue" alt="macOS 14+, Apple Silicon">
-  <img src="https://img.shields.io/badge/size-~90%20KB-brightgreen" alt="About 90 KB">
+  <img src="https://img.shields.io/badge/size-~110%20KB-brightgreen" alt="About 110 KB">
 </p>
 
 ---
@@ -25,7 +25,7 @@ Need to share a screenshot without showing an email address, a token or someone'
 
 ## Why Screeen
 
-- **Tiny.** About 90 KB. It uses about 12 MB of memory while it waits in the menu bar, and frees the screenshot as soon as you're done.
+- **Tiny.** About 110 KB. It uses about 12 MB of memory while it waits in the menu bar, and frees the screenshot as soon as you're done.
 - **Instant.** Written in Objective-C against AppKit and ScreenCaptureKit. No Electron, no web view, no runtime, no dependencies.
 - **Private.** No accounts, no telemetry, and no network access unless you choose Check for Updates. Your screenshots never leave your Mac.
 - **Pixelates, doesn't blur.** Blurred text can sometimes be recovered. Pixelation averages it away.
@@ -96,7 +96,7 @@ make install    # copies it to /Applications
 
 Needs the Xcode Command Line Tools (`xcode-select --install`). The whole app is one file, [`macos/main.m`](macos/main.m). `scripts/make-icons.sh` regenerates the icon from [`assets/screeen.svg`](assets/screeen.svg), and `scripts/make-screenshots.sh` regenerates the screenshots above by running the app's code over a made-up desktop.
 
-To publish a release, push a tag like `v1.0.0`. GitHub Actions builds the `.dmg` and attaches it to the release.
+To publish a release, set the same version in [`macos/Info.plist`](macos/Info.plist) (`CFBundleShortVersionString`, and bump `CFBundleVersion`), commit, then push a tag like `v1.0.0`. GitHub Actions builds the `.dmg` and attaches it to the release, and **Check for Updates…** starts offering it.
 
 ## License
 
